@@ -111,24 +111,31 @@ async def agent_heartbeat(
     family_id_str = device["family_id"]
     month_str = payload.date[:7]
 
-    # 1. Upsert today's usage using $max so local service restart never resets accumulated seconds
-    usage_doc = await db["daily_usage"].find_one_and_update(
-        {"device_id": device_id_str, "date": payload.date},
-        {
-            "$set": {
-                "family_id": family_id_str,
-                "month": month_str,
-                "updated_at": now,
+    raw_controls = device.get("controls") or {}
+    monitoring_enabled = bool(raw_controls.get("monitoring_enabled", True))
+
+    # 1. Upsert today's usage ONLY when monitoring is active
+    if monitoring_enabled:
+        usage_doc = await db["daily_usage"].find_one_and_update(
+            {"device_id": device_id_str, "date": payload.date},
+            {
+                "$set": {
+                    "family_id": family_id_str,
+                    "month": month_str,
+                    "updated_at": now,
+                },
+                "$max": {
+                    "active_seconds": payload.active_seconds_today,
+                    "idle_seconds": payload.idle_seconds_today,
+                },
             },
-            "$max": {
-                "active_seconds": payload.active_seconds_today,
-                "idle_seconds": payload.idle_seconds_today,
-            },
-        },
-        upsert=True,
-        return_document=ReturnDocument.AFTER,
-    )
-    today_active_seconds = int(usage_doc.get("active_seconds", payload.active_seconds_today))
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        today_active_seconds = int(usage_doc.get("active_seconds", payload.active_seconds_today))
+    else:
+        existing_usage = await db["daily_usage"].find_one({"device_id": device_id_str, "date": payload.date})
+        today_active_seconds = int(existing_usage.get("active_seconds", 0)) if existing_usage else 0
 
     # 2. Aggregate MTD active seconds for this device & month
     agg = await db["daily_usage"].aggregate(
@@ -140,12 +147,14 @@ async def agent_heartbeat(
     mtd_active_seconds = int(agg[0]["total"]) if agg else today_active_seconds
 
     # 3. Update device last_seen_at & reported_state
+    effective_ver = payload.agent_version or device.get("agent_version", "1.0.0")
     set_fields: Dict[str, Any] = {
         "last_seen_at": now,
         "reported_state": {
-            "is_screen_locked": payload.is_screen_locked,
-            "lock_reason": payload.lock_reason,
-            "is_network_blocked": payload.is_network_blocked,
+            "is_monitoring_active": monitoring_enabled and payload.is_monitoring_active,
+            "is_screen_locked": False if not monitoring_enabled else payload.is_screen_locked,
+            "lock_reason": None if not monitoring_enabled else payload.lock_reason,
+            "is_network_blocked": False if not monitoring_enabled else payload.is_network_blocked,
             "active_seconds_today": today_active_seconds,
             "active_seconds_mtd": mtd_active_seconds,
             "applied_policy_version": payload.policy_version,
@@ -177,14 +186,31 @@ async def agent_heartbeat(
         security_version=int(family.get("security_version", 1)) if family else 1,
     )
 
+    out_controls = DeviceControlsModel(**raw_controls)
+    out_time_policy = TimePolicyModel(**(device.get("time_policy") or {}))
+
+    # Backward-compatibility shim for legacy v1.0.0 agents before they are upgraded to v1.1.0+
+    if effective_ver == "1.0.0":
+        if not out_controls.monitoring_enabled:
+            out_controls.force_lock_screen = False
+            out_controls.network_blocked = False
+            out_controls.software_install_policy = "allow"
+            out_time_policy.daily_limit_minutes = 1440
+            out_time_policy.weekday_limits = None
+            out_time_policy.allowed_windows = []
+        elif not out_controls.time_limit_enabled:
+            out_time_policy.daily_limit_minutes = 1440
+            out_time_policy.weekday_limits = None
+            out_time_policy.allowed_windows = []
+
     return AgentHeartbeatResponse(
         changed=True,
         policy_version=server_policy_version,
         today_active_seconds=today_active_seconds,
         mtd_active_seconds=mtd_active_seconds,
         server_time=now,
-        controls=DeviceControlsModel(**(device.get("controls") or {})),
-        time_policy=TimePolicyModel(**(device.get("time_policy") or {})),
+        controls=out_controls,
+        time_policy=out_time_policy,
         family_security=family_security,
     )
 
@@ -199,6 +225,11 @@ async def sync_local_parent_override(
     now = utc_now()
     set_fields: Dict[str, Any] = {"updated_at": now}
 
+    if payload.set_monitoring_enabled is not None:
+        set_fields["controls.monitoring_enabled"] = payload.set_monitoring_enabled
+        if payload.set_monitoring_enabled is False:
+            set_fields["controls.force_lock_screen"] = False
+            set_fields["controls.network_blocked"] = False
     if payload.unlock_force_lock:
         set_fields["controls.force_lock_screen"] = False
     if payload.unblock_network:
@@ -247,10 +278,13 @@ async def upload_logs_batch(
 ):
     device_id_str = str(device["_id"])
     family_id_str = device["family_id"]
+    raw_controls = device.get("controls") or {}
+    monitoring_enabled = bool(raw_controls.get("monitoring_enabled", True))
+    web_history_enabled = bool(raw_controls.get("web_history_enabled", True))
     accepted_web = 0
     accepted_sw = 0
 
-    if payload.web_histories:
+    if payload.web_histories and monitoring_enabled and web_history_enabled:
         docs = []
         for item in payload.web_histories:
             d: Dict[str, Any] = {
@@ -272,7 +306,7 @@ async def upload_logs_batch(
         except BulkWriteError as bwe:
             accepted_web = bwe.details.get("nInserted", 0)
 
-    if payload.software_events:
+    if payload.software_events and monitoring_enabled:
         docs = []
         for item in payload.software_events:
             d = {

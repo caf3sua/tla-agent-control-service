@@ -117,12 +117,18 @@ class AllowedTimeWindow(BaseModel):
 
 
 class DeviceControlsModel(BaseModel):
+    monitoring_enabled: bool = True
+    web_history_enabled: bool = True
+    time_limit_enabled: bool = True
     force_lock_screen: bool = False
     network_blocked: bool = False
     software_install_policy: SoftwareInstallPolicy = "require_password"
 
 
 class DeviceControlsUpdateRequest(BaseModel):
+    monitoring_enabled: Optional[bool] = None
+    web_history_enabled: Optional[bool] = None
+    time_limit_enabled: Optional[bool] = None
     force_lock_screen: Optional[bool] = None
     network_blocked: Optional[bool] = None
     software_install_policy: Optional[SoftwareInstallPolicy] = None
@@ -170,6 +176,7 @@ class PairingCodeOut(BaseModel):
 
 
 class ReportedStateOut(BaseModel):
+    is_monitoring_active: bool = True
     is_screen_locked: bool = False
     lock_reason: Optional[str] = None
     is_network_blocked: bool = False
@@ -231,6 +238,7 @@ class AgentHeartbeatRequest(BaseModel):
     date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     active_seconds_today: int = Field(default=0, ge=0, le=86400)
     idle_seconds_today: int = Field(default=0, ge=0, le=86400)
+    is_monitoring_active: bool = True
     is_screen_locked: bool = False
     lock_reason: Optional[str] = None
     is_network_blocked: bool = False
@@ -251,6 +259,7 @@ class AgentHeartbeatResponse(BaseModel):
 
 class AgentLocalOverrideRequest(BaseModel):
     date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    set_monitoring_enabled: Optional[bool] = None
     unlock_force_lock: bool = False
     unblock_network: bool = False
     add_bonus_minutes: int = Field(default=0, ge=0, le=720)

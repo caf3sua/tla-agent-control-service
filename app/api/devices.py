@@ -244,6 +244,16 @@ async def update_device_controls(
     now = utc_now()
 
     set_fields: Dict[str, Any] = {"updated_at": now}
+    if payload.monitoring_enabled is not None:
+        set_fields["controls.monitoring_enabled"] = payload.monitoring_enabled
+        # When switching to Inactive mode, clear force lock and network block immediately
+        if payload.monitoring_enabled is False:
+            set_fields["controls.force_lock_screen"] = False
+            set_fields["controls.network_blocked"] = False
+    if payload.web_history_enabled is not None:
+        set_fields["controls.web_history_enabled"] = payload.web_history_enabled
+    if payload.time_limit_enabled is not None:
+        set_fields["controls.time_limit_enabled"] = payload.time_limit_enabled
     if payload.force_lock_screen is not None:
         set_fields["controls.force_lock_screen"] = payload.force_lock_screen
     if payload.network_blocked is not None:
