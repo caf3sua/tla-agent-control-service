@@ -214,6 +214,7 @@ async def change_password(
         {
             "$set": {
                 "password_hash": hash_password(payload.new_password),
+                "password_customized": True,
                 "auth_providers": providers,
             }
         },

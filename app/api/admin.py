@@ -106,6 +106,7 @@ async def admin_update_user(
         updates["is_active"] = payload.is_active
     if payload.new_password is not None:
         updates["password_hash"] = hash_password(payload.new_password)
+        updates["password_customized"] = True
         updates["auth_providers"] = list(set(target.get("auth_providers", []) + ["local"]))
 
     if updates:

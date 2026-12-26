@@ -86,21 +86,20 @@ async def ensure_db_initialized(db: AsyncIOMotorDatabase) -> None:
         await db["software_events"].create_index([("family_id", ASCENDING), ("timestamp", DESCENDING)])
         await db["software_events"].create_index([("event_uid", ASCENDING)], unique=True, sparse=True)
 
-        # 8. Seed Default Admin Account if not exists
+        # 8. Seed or sync Default Admin Account from environment variables
         settings = get_settings()
         admin_username = (settings.ADMIN_USERNAME or "").strip().lower()
         if admin_username and settings.ADMIN_PASSWORD:
+            raw_pw = settings.ADMIN_PASSWORD.encode("utf-8")[:72]
             existing_admin = await db["users"].find_one({"username": admin_username})
             if not existing_admin:
-                pw_hash = bcrypt.hashpw(
-                    settings.ADMIN_PASSWORD.encode("utf-8")[:72],
-                    bcrypt.gensalt(),
-                ).decode("utf-8")
+                pw_hash = bcrypt.hashpw(raw_pw, bcrypt.gensalt()).decode("utf-8")
                 now = datetime.now(timezone.utc)
                 await db["users"].insert_one(
                     {
                         "username": admin_username,
                         "password_hash": pw_hash,
+                        "password_customized": False,
                         "auth_providers": ["local"],
                         "role": "admin",
                         "full_name": "System Administrator",
@@ -109,6 +108,14 @@ async def ensure_db_initialized(db: AsyncIOMotorDatabase) -> None:
                         "last_login_at": None,
                     }
                 )
+            elif not existing_admin.get("password_customized", False):
+                current_hash = (existing_admin.get("password_hash") or "").encode("utf-8")
+                if not current_hash or not bcrypt.checkpw(raw_pw, current_hash):
+                    new_hash = bcrypt.hashpw(raw_pw, bcrypt.gensalt()).decode("utf-8")
+                    await db["users"].update_one(
+                        {"_id": existing_admin["_id"]},
+                        {"$set": {"password_hash": new_hash, "role": "admin", "is_active": True}},
+                    )
 
         _initialized_loops.add(loop_id)
 
