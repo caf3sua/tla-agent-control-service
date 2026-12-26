@@ -149,23 +149,72 @@ async def get_current_admin(user: Dict[str, Any] = Depends(get_current_user)) ->
     return user
 
 
-async def get_user_family(
-    user: Dict[str, Any] = Depends(get_current_user),
-    db=Depends(get_db),
-) -> Dict[str, Any]:
+def user_can_access_family(user: Dict[str, Any], family: Dict[str, Any]) -> bool:
+    if user.get("role") == "admin":
+        return True
+    uid = str(user["_id"])
+    if family.get("owner_id") == uid:
+        return True
+    return any(m.get("user_id") == uid for m in family.get("members", []))
+
+
+def user_can_manage_family_members(user: Dict[str, Any], family: Dict[str, Any]) -> bool:
+    if user.get("role") == "admin":
+        return True
+    uid = str(user["_id"])
+    if family.get("owner_id") == uid:
+        return True
+    return any(
+        m.get("user_id") == uid and m.get("role") == "owner"
+        for m in family.get("members", [])
+    )
+
+
+async def resolve_optional_user_family(
+    user: Dict[str, Any],
+    db,
+    x_family_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     user_id_str = str(user["_id"])
+
+    if x_family_id and ObjectId.is_valid(x_family_id.strip()):
+        requested = await db["families"].find_one({"_id": ObjectId(x_family_id.strip())})
+        if requested:
+            if not user_can_access_family(user, requested):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Tài khoản của bạn chưa được gán quyền quản lý Gia đình này",
+                )
+            return requested
+
     family = await db["families"].find_one(
         {
             "$or": [
                 {"owner_id": user_id_str},
                 {"members.user_id": user_id_str},
             ]
-        }
+        },
+        sort=[("created_at", 1)],
     )
+    if family:
+        return family
+
+    if user.get("role") == "admin":
+        return await db["families"].find_one({}, sort=[("created_at", 1)])
+
+    return None
+
+
+async def get_user_family(
+    user: Dict[str, Any] = Depends(get_current_user),
+    x_family_id: Optional[str] = Header(default=None, alias="X-Family-Id"),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    family = await resolve_optional_user_family(user, db, x_family_id)
     if not family:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Bạn chưa khởi tạo Gia đình (Family). Vui lòng thiết lập Gia đình trước.",
+            detail="Bạn chưa được gán vào Gia đình nào. Vui lòng khởi tạo hoặc nhờ Admin gán Gia đình.",
         )
     return family
 

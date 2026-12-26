@@ -37,6 +37,7 @@ class UserOut(BaseModel):
     is_active: bool = True
     has_family: bool = False
     family_id: Optional[str] = None
+    managed_family_count: int = 0
     created_at: Optional[datetime] = None
 
 
@@ -52,6 +53,7 @@ class FamilyCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     master_pin: str = Field(..., min_length=4, max_length=16)
     secret_hotkey: str = Field(default="Ctrl+Alt+Shift+U", min_length=3, max_length=50)
+    member_user_ids: Optional[List[str]] = None
 
     @field_validator("master_pin")
     @classmethod
@@ -68,6 +70,16 @@ class FamilyUpdateRequest(BaseModel):
     secret_hotkey: Optional[str] = Field(default=None, min_length=3, max_length=50)
 
 
+class FamilyAssignMembersRequest(BaseModel):
+    user_ids: List[str] = Field(default_factory=list)
+    identifier: Optional[str] = Field(default=None, max_length=120)
+    role: Literal["owner", "parent"] = "parent"
+
+
+class FamilyMemberRoleUpdateRequest(BaseModel):
+    role: Literal["owner", "parent"]
+
+
 class VerifyPinRequest(BaseModel):
     pin: str = Field(..., min_length=1, max_length=16)
 
@@ -75,6 +87,11 @@ class VerifyPinRequest(BaseModel):
 class FamilyMemberOut(BaseModel):
     user_id: str
     role: str
+    username: Optional[str] = None
+    email: Optional[str] = None
+    full_name: Optional[str] = None
+    avatar_url: Optional[str] = None
+    system_role: Optional[str] = None
 
 
 class FamilyOut(BaseModel):
@@ -84,6 +101,7 @@ class FamilyOut(BaseModel):
     has_master_pin: bool
     secret_hotkey: str
     security_version: int
+    device_count: int = 0
     members: List[FamilyMemberOut] = []
     created_at: Optional[datetime] = None
 

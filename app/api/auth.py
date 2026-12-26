@@ -29,15 +29,17 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 
 async def build_user_out(user_doc: Dict[str, Any], db) -> UserOut:
     user_id_str = str(user_doc["_id"])
-    family = await db["families"].find_one(
-        {
-            "$or": [
-                {"owner_id": user_id_str},
-                {"members.user_id": user_id_str},
-            ]
-        },
-        {"_id": 1},
-    )
+    member_query = {
+        "$or": [
+            {"owner_id": user_id_str},
+            {"members.user_id": user_id_str},
+        ]
+    }
+    direct_count = await db["families"].count_documents(member_query)
+    family = await db["families"].find_one(member_query, {"_id": 1}, sort=[("created_at", 1)])
+    if not family and user_doc.get("role") == "admin":
+        family = await db["families"].find_one({}, {"_id": 1}, sort=[("created_at", 1)])
+
     return UserOut(
         id=user_id_str,
         username=user_doc.get("username"),
@@ -49,6 +51,7 @@ async def build_user_out(user_doc: Dict[str, Any], db) -> UserOut:
         is_active=user_doc.get("is_active", True),
         has_family=family is not None,
         family_id=str(family["_id"]) if family else None,
+        managed_family_count=direct_count,
         created_at=user_doc.get("created_at"),
     )
 
