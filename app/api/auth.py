@@ -125,6 +125,7 @@ async def google_login(payload: GoogleLoginRequest, db=Depends(get_db)):
             payload.id_token,
             google_requests.Request(),
             settings.GOOGLE_CLIENT_ID,
+            clock_skew_in_seconds=120,
         )
 
     try:
