@@ -1,4 +1,5 @@
 import re
+import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -17,6 +18,7 @@ from app.models.schemas import (
     PairingCodeCreateRequest,
     PairingCodeOut,
     ReportedStateOut,
+    StartSessionRequest,
     TimePolicyModel,
     TimePolicyUpdateRequest,
 )
@@ -282,6 +284,12 @@ async def update_device_time_policy(
     now = utc_now()
 
     set_fields: Dict[str, Any] = {"updated_at": now}
+    if payload.mode is not None:
+        set_fields["time_policy.mode"] = payload.mode
+        # When switching into session mode with no active session yet, initialize a fresh session immediately
+        if payload.mode == "session" and not (doc.get("time_policy") or {}).get("session_started_at"):
+            set_fields["time_policy.session_started_at"] = now
+            set_fields["time_policy.session_id"] = str(uuid.uuid4())
     if payload.daily_limit_minutes is not None:
         set_fields["time_policy.daily_limit_minutes"] = payload.daily_limit_minutes
     if payload.weekday_limits is not None:
@@ -290,8 +298,43 @@ async def update_device_time_policy(
         set_fields["time_policy.allowed_windows"] = [w.model_dump() for w in payload.allowed_windows]
     if payload.warning_minutes_before is not None:
         set_fields["time_policy.warning_minutes_before"] = payload.warning_minutes_before
+    if payload.voice_warning_enabled is not None:
+        set_fields["time_policy.voice_warning_enabled"] = payload.voice_warning_enabled
+    if payload.session_limit_minutes is not None:
+        set_fields["time_policy.session_limit_minutes"] = payload.session_limit_minutes
     if payload.timezone_offset_minutes is not None:
         set_fields["time_policy.timezone_offset_minutes"] = payload.timezone_offset_minutes
+
+    await db["devices"].update_one(
+        {"_id": doc["_id"]},
+        {"$set": set_fields, "$inc": {"policy_version": 1}},
+    )
+    updated = await db["devices"].find_one({"_id": doc["_id"]})
+    usage_map = await _get_usage_map_for_devices([updated], now, db)
+    return serialize_device(updated, now, *usage_map.get(str(updated["_id"]), (0, 0)))
+
+
+@router.post("/{device_id}/start-session", response_model=DeviceOut)
+async def start_new_session(
+    device_id: str,
+    payload: StartSessionRequest,
+    family: Dict[str, Any] = Depends(get_user_family),
+    db=Depends(get_db),
+):
+    family_id_str = str(family["_id"])
+    doc = await _get_family_device_or_404(device_id, family_id_str, db)
+    now = utc_now()
+
+    set_fields: Dict[str, Any] = {
+        "time_policy.session_limit_minutes": payload.duration_minutes,
+        "time_policy.session_started_at": now,
+        "time_policy.session_id": str(uuid.uuid4()),
+        "controls.force_lock_screen": False,
+        "controls.time_limit_enabled": True,
+        "updated_at": now,
+    }
+    if payload.switch_to_session_mode:
+        set_fields["time_policy.mode"] = "session"
 
     await db["devices"].update_one(
         {"_id": doc["_id"]},

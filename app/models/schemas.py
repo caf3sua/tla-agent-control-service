@@ -134,24 +134,40 @@ class DeviceControlsUpdateRequest(BaseModel):
     software_install_policy: Optional[SoftwareInstallPolicy] = None
 
 
+TimeControlMode = Literal["schedule", "session"]
+
+
 class TimePolicyModel(BaseModel):
+    mode: TimeControlMode = "schedule"
     daily_limit_minutes: int = Field(default=120, ge=0, le=1440)
     weekday_limits: Optional[Dict[str, int]] = None  # optional keys: mon, tue, wed, thu, fri, sat, sun
     allowed_windows: List[AllowedTimeWindow] = Field(
         default_factory=lambda: [AllowedTimeWindow(start="07:00", end="21:30")]
     )
     warning_minutes_before: int = Field(default=5, ge=1, le=60)
+    voice_warning_enabled: bool = True
+    session_limit_minutes: int = Field(default=60, ge=1, le=1440)
+    session_started_at: Optional[datetime] = None
+    session_id: Optional[str] = None
     bonus_minutes_date: Optional[str] = None
     bonus_minutes_today: int = 0
     timezone_offset_minutes: int = 420  # UTC+7 default
 
 
 class TimePolicyUpdateRequest(BaseModel):
+    mode: Optional[TimeControlMode] = None
     daily_limit_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
     weekday_limits: Optional[Dict[str, int]] = None
     allowed_windows: Optional[List[AllowedTimeWindow]] = None
     warning_minutes_before: Optional[int] = Field(default=None, ge=1, le=60)
+    voice_warning_enabled: Optional[bool] = None
+    session_limit_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
     timezone_offset_minutes: Optional[int] = Field(default=None, ge=-720, le=840)
+
+
+class StartSessionRequest(BaseModel):
+    duration_minutes: int = Field(..., ge=1, le=1440)
+    switch_to_session_mode: bool = True
 
 
 class BonusTimeRequest(BaseModel):
@@ -263,6 +279,7 @@ class AgentLocalOverrideRequest(BaseModel):
     unlock_force_lock: bool = False
     unblock_network: bool = False
     add_bonus_minutes: int = Field(default=0, ge=0, le=720)
+    start_session_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
     allow_install_temporarily: bool = False
     note: Optional[str] = None
 

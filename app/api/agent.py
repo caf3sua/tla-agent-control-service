@@ -1,3 +1,4 @@
+import uuid
 from typing import Any, Dict
 
 from bson import ObjectId
@@ -234,6 +235,13 @@ async def sync_local_parent_override(
         set_fields["controls.force_lock_screen"] = False
     if payload.unblock_network:
         set_fields["controls.network_blocked"] = False
+    if payload.start_session_minutes is not None and payload.start_session_minutes > 0:
+        set_fields["time_policy.mode"] = "session"
+        set_fields["time_policy.session_limit_minutes"] = payload.start_session_minutes
+        set_fields["time_policy.session_started_at"] = now
+        set_fields["time_policy.session_id"] = str(uuid.uuid4())
+        set_fields["controls.force_lock_screen"] = False
+        set_fields["controls.time_limit_enabled"] = True
     if payload.add_bonus_minutes > 0:
         tp = device.get("time_policy") or {}
         current_bonus = (
